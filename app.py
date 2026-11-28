@@ -552,16 +552,36 @@ prediction = "Likely to Churn" if pred_class == 1 else "Likely to Stay"
 churn_risk = "High Risk" if pred_prob >= 0.60 else ("Moderate Risk" if pred_prob >= 0.40 else "Low Risk")
 
 
-def get_customer_drivers(pipe, row_df: pd.DataFrame, top_k: int = 4):
-    """Compute per-feature log-odds contributions for LogisticRegression pipelines."""
-    engineered = pipe.named_steps["features"].transform(row_df)
-    transformed = pipe.named_steps["preprocessor"].transform(engineered)
-    feature_names = pipe.named_steps["preprocessor"].get_feature_names_out()
-    coefs = pipe.named_steps["classifier"].coef_[0]
-    contribs = transformed[0] * coefs
-    pairs = sorted(zip(feature_names, contribs), key=lambda x: x[1], reverse=True)
-    risk_drivers = [(f, v) for f, v in pairs if v > 0.05][:top_k]
-    protective_drivers = [(f, v) for f, v in reversed(pairs) if v < -0.05][:top_k]
+def get_customer_drivers(pipe, row_df: pd.DataFrame, ref_df: pd.DataFrame, top_k: int = 4):
+    """Estimate directional per-feature churn probability impact via baseline ablation."""
+    base_prob = float(pipe.predict_proba(row_df)[0][1])
+    impacts = []
+    perturbed_rows = []
+    labels = []
+
+    for col in row_df.columns:
+        if col not in ref_df.columns or col == "TotalCharges":
+            continue
+        ref_val = ref_df[col].median() if pd.api.types.is_numeric_dtype(ref_df[col]) else ref_df[col].mode()[0]
+        if row_df.iloc[0][col] == ref_val:
+            continue
+        mod = row_df.iloc[0].copy()
+        mod[col] = ref_val
+        if col == "tenure":
+            mod["TotalCharges"] = float(mod["tenure"]) * float(mod["MonthlyCharges"])
+        perturbed_rows.append(mod)
+        labels.append(f"{col}={row_df.iloc[0][col]}")
+
+    if perturbed_rows:
+        batch_df = pd.DataFrame(perturbed_rows)
+        probs = pipe.predict_proba(batch_df)[:, 1]
+        for lbl, p in zip(labels, probs):
+            diff_pct = (base_prob - float(p)) * 100.0
+            impacts.append((lbl, diff_pct))
+
+    impacts.sort(key=lambda x: x[1], reverse=True)
+    risk_drivers = [(f, v) for f, v in impacts if v > 0.5][:top_k]
+    protective_drivers = [(f, v) for f, v in reversed(impacts) if v < -0.5][:top_k]
     return risk_drivers, protective_drivers
 
 
@@ -668,7 +688,7 @@ with right_col:
     )
     st.plotly_chart(fig_gauge, width="stretch")
 
-    risk_drivers, safe_drivers = get_customer_drivers(pipeline, input_df)
+    risk_drivers, safe_drivers = get_customer_drivers(pipeline, input_df, original_df)
     drv_c1, drv_c2 = st.columns(2)
     with drv_c1:
         st.markdown("**Top Risk Drivers (+)**")
@@ -676,7 +696,7 @@ with right_col:
             for feat, val in risk_drivers:
                 st.markdown(
                     f'<div class="driver-pill driver-risk"><span>{html.escape(feat)}</span>'
-                    f'<span style="font-family:JetBrains Mono">+{val:.2f}</span></div>',
+                    f'<span style="font-family:JetBrains Mono">+{val:.1f}%</span></div>',
                     unsafe_allow_html=True,
                 )
         else:
@@ -687,7 +707,7 @@ with right_col:
             for feat, val in safe_drivers:
                 st.markdown(
                     f'<div class="driver-pill driver-safe"><span>{html.escape(feat)}</span>'
-                    f'<span style="font-family:JetBrains Mono">{val:.2f}</span></div>',
+                    f'<span style="font-family:JetBrains Mono">{val:.1f}%</span></div>',
                     unsafe_allow_html=True,
                 )
         else:
