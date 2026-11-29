@@ -713,6 +713,17 @@ with right_col:
         else:
             st.caption("No major protective drivers.")
 
+# ================== MODEL BENCHMARK ==================
+with st.expander("Model Benchmark & Selection Details", expanded=False):
+    comp_df = pd.DataFrame(metadata.get("model_comparison", []))
+    if not comp_df.empty:
+        fmt_cols = {c: "{:.2%}" for c in ["Accuracy", "Precision", "Recall", "F1", "ROC-AUC", "PR-AUC"] if c in comp_df.columns}
+        st.dataframe(comp_df.style.format(fmt_cols), width="stretch", hide_index=True)
+        st.caption(
+            f"Active production model: {model_name} "
+            f"(trained on {metadata.get('n_train', 0):,} rows, evaluated on {metadata.get('n_test', 0):,} held-out test rows)."
+        )
+
 # ================== EDA SECTION ==================
 st.markdown('<h2 class="section-title">Market Analytics Dashboard</h2>', unsafe_allow_html=True)
 
