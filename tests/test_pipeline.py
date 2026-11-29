@@ -87,11 +87,31 @@ class TestChurnPipeline(unittest.TestCase):
         self.assertGreater(p_high, p_low)
 
     def test_metadata_contains_valid_metrics(self):
+        self.assertEqual(self.metadata["model_name"], "Random Forest (Balanced)")
         metrics = self.metadata["metrics"]
         for key in ("accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"):
             self.assertIn(key, metrics)
             self.assertGreaterEqual(metrics[key], 0.0)
             self.assertLessEqual(metrics[key], 1.0)
+        self.assertGreaterEqual(len(self.metadata.get("model_comparison", [])), 4)
+
+    def test_no_internet_service_addon_count_is_zero(self):
+        df = pd.DataFrame([_sample_customer(
+            InternetService="No",
+            OnlineSecurity="No internet service",
+            OnlineBackup="No internet service",
+            DeviceProtection="No internet service",
+            TechSupport="No internet service",
+            StreamingTV="No internet service",
+            StreamingMovies="No internet service",
+            MonthlyCharges=20.0,
+            TotalCharges=240.0,
+        )])
+        out = engineer_features(df)
+        self.assertEqual(out.loc[0, "num_addons"], 0)
+        prob = float(self.pipeline.predict_proba(df[RAW_INPUT_COLUMNS])[0][1])
+        self.assertGreaterEqual(prob, 0.0)
+        self.assertLessEqual(prob, 1.0)
 
 
 if __name__ == "__main__":
